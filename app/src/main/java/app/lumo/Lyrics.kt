@@ -1,7 +1,12 @@
 package app.lumo
 
 import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 
 data class LyricLine(val timeMs: Long, val text: String, val words: List<Pair<Long, String>> = emptyList())
 
@@ -47,5 +52,42 @@ object Lyrics {
         val f = file(ctx, id)
         f.parentFile?.mkdirs()
         f.writeText(text)
+    }
+    private fun noneFile(ctx: Context, id: Long) = File(ctx.filesDir, "lyrics/$id.none")
+    fun hasNone(ctx: Context, id: Long) = noneFile(ctx, id).exists()
+    fun markNone(ctx: Context, id: Long) {
+        val f = noneFile(ctx, id)
+        f.parentFile?.mkdirs()
+        f.writeText("1")
+    }
+
+    /** Looks up time-synced lyrics on LRCLIB (free, open service). Returns LRC text or null. */
+    fun fetch(title: String, artist: String, album: String, durationSec: Int): String? {
+        fun get(url: String): String? {
+            val c = URL(url).openConnection() as HttpURLConnection
+            c.connectTimeout = 10000
+            c.readTimeout = 15000
+            c.setRequestProperty("User-Agent", "Lumo/1.0 (Android music player)")
+            return try {
+                if (c.responseCode == 200) c.inputStream.bufferedReader().use { it.readText() } else null
+            } finally { c.disconnect() }
+        }
+        fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+        val body = get("https://lrclib.net/api/get?artist_name=${enc(artist)}&track_name=${enc(title)}&album_name=${enc(album)}&duration=$durationSec")
+        if (body != null) {
+            val synced = JSONObject(body).optString("syncedLyrics")
+            if (synced.isNotBlank() && synced != "null") return synced
+        }
+        val sb = get("https://lrclib.net/api/search?artist_name=${enc(artist)}&track_name=${enc(title)}")
+        if (sb != null) {
+            val arr = JSONArray(sb)
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val d = o.optDouble("duration", -1.0)
+                val s = o.optString("syncedLyrics")
+                if (s.isNotBlank() && s != "null" && (durationSec <= 0 || Math.abs(d - durationSec) <= 3.0)) return s
+            }
+        }
+        return null
     }
 }

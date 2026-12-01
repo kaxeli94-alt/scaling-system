@@ -22,6 +22,7 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .build()
         player = exo
+        AudioFx.init(applicationContext, exo.audioSessionId)
         session = MediaSession.Builder(this, exo).build()
     }
 
@@ -29,6 +30,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         player = null
+        AudioFx.release()
         session?.run { player.release(); release() }
         session = null
         super.onDestroy()

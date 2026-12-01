@@ -12,13 +12,24 @@ data class Track(
 )
 
 object MusicRepository {
-    fun load(ctx: Context): List<Track> {
+    /**
+     * Normal mode: every audio file except ringtones/alarms/notifications, very short clips
+     * and WhatsApp / recordings folders. showAll = true returns every audio file MediaStore knows.
+     */
+    fun load(ctx: Context, showAll: Boolean = false): List<Track> {
         val out = ArrayList<Track>()
         val proj = arrayOf(M._ID, M.TITLE, M.ARTIST, M.ALBUM, M.ALBUM_ID, M.DURATION, M.DATE_ADDED, M.TRACK)
-        ctx.contentResolver.query(
-            M.EXTERNAL_CONTENT_URI, proj, "${M.IS_MUSIC} != 0 AND ${M.DURATION} > 30000",
-            null, "${M.TITLE} COLLATE NOCASE ASC"
-        )?.use { c ->
+        val sel: String?
+        val args: Array<String>?
+        if (showAll) {
+            sel = null
+            args = null
+        } else {
+            sel = "${M.IS_RINGTONE} = 0 AND ${M.IS_ALARM} = 0 AND ${M.IS_NOTIFICATION} = 0 AND ${M.DURATION} > 20000 AND " +
+                "(${M.RELATIVE_PATH} IS NULL OR (${M.RELATIVE_PATH} NOT LIKE ? AND ${M.RELATIVE_PATH} NOT LIKE ? AND ${M.RELATIVE_PATH} NOT LIKE ?))"
+            args = arrayOf("%WhatsApp%", "%Recordings%", "%CallRecord%")
+        }
+        ctx.contentResolver.query(M.EXTERNAL_CONTENT_URI, proj, sel, args, "${M.TITLE} COLLATE NOCASE ASC")?.use { c ->
             while (c.moveToNext()) {
                 val id = c.getLong(0)
                 fun clean(s: String?, fb: String) = if (s.isNullOrBlank() || s == "<unknown>") fb else s

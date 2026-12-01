@@ -84,13 +84,17 @@ fun SectionTitle(text: String) {
 }
 
 @Composable
-fun TrackRow(t: Track, active: Boolean, index: Int? = null, onClick: () -> Unit) {
+fun TrackRow(t: Track, active: Boolean, index: Int? = null, onRemove: (() -> Unit)? = null, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    val favs = LocalSettings.current.favs
+    val s = LocalSettings.current
+    val player = LocalPlayer.current
+    val isFav = t.id.toString() in s.favs
+    var menu by remember { mutableStateOf(false) }
+    var addPl by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth()
             .background(if (active) cs.primary.copy(0.10f) else Color.Transparent)
-            .clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
+            .clickable(onClick = onClick).padding(start = 16.dp, top = 4.dp, bottom = 4.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (index != null) {
@@ -103,8 +107,42 @@ fun TrackRow(t: Track, active: Boolean, index: Int? = null, onClick: () -> Unit)
             Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (active) cs.primary else cs.onBackground, fontWeight = FontWeight.Medium)
             Text(t.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, color = cs.onBackground.copy(0.6f), fontSize = 13.sp)
         }
-        if (t.id.toString() in favs) { Icon(Icons.Rounded.Favorite, null, Modifier.size(16.dp), tint = cs.primary); Spacer(Modifier.width(10.dp)) }
+        if (isFav) { Icon(Icons.Rounded.Favorite, null, Modifier.size(16.dp), tint = cs.primary); Spacer(Modifier.width(8.dp)) }
         Text(fmt(t.durationMs), color = cs.onBackground.copy(0.5f), fontSize = 12.sp)
+        Box {
+            IconButton(onClick = { menu = true }, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Rounded.MoreVert, null, tint = cs.onBackground.copy(0.6f))
+            }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text("დაკვრა შემდეგ") }, onClick = {
+                    menu = false
+                    player?.let { it.c.addMediaItem(minOf(it.c.currentMediaItemIndex + 1, it.c.mediaItemCount), t.toItem()) }
+                })
+                DropdownMenuItem(text = { Text("რიგში დამატება") }, onClick = {
+                    menu = false
+                    player?.c?.addMediaItem(t.toItem())
+                })
+                DropdownMenuItem(text = { Text(if (isFav) "ფავორიტებიდან ამოღება" else "ფავორიტებში") }, onClick = {
+                    menu = false
+                    s.toggleFav(t.id)
+                })
+                DropdownMenuItem(text = { Text("სიაში დამატება") }, onClick = { menu = false; addPl = true })
+                if (onRemove != null) {
+                    DropdownMenuItem(text = { Text("სიიდან ამოღება") }, onClick = { menu = false; onRemove() })
+                }
+            }
+        }
+    }
+    if (addPl) AddToPlaylistDialog(t.id) { addPl = false }
+}
+
+@Composable
+fun TrackCard(t: Track, subtitle: String?, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Column(modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick)) {
+        Art(t.uri, 300, Modifier.fillMaxWidth().aspectRatio(1f), 16)
+        Spacer(Modifier.height(8.dp))
+        Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+        Text(subtitle ?: t.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onBackground.copy(0.6f), fontSize = 12.sp)
     }
 }
 

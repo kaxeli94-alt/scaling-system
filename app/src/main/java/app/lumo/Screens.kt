@@ -40,6 +40,13 @@ fun HomeScreen(all: List<Track>, ui: PlayerUi?, onAlbum: (Long) -> Unit, onArtis
         all.groupBy { it.artist }.entries.sortedByDescending { it.value.size }.map { it.key to it.value.first() }
     }
     val recent = remember(all) { all.sortedByDescending { it.dateAdded }.take(15) }
+    val top = remember(all, s.plays) {
+        all.filter { (s.plays[it.id] ?: 0) > 0 }.sortedByDescending { s.plays[it.id] ?: 0 }.take(10)
+    }
+    val history = remember(all, s.recent) {
+        val byId = all.associateBy { it.id }
+        s.recent.mapNotNull { byId[it] }.take(10)
+    }
     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             Text("Lumo", fontSize = 34.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 12.dp))
@@ -64,6 +71,20 @@ fun HomeScreen(all: List<Track>, ui: PlayerUi?, onAlbum: (Long) -> Unit, onArtis
                             Text("ალბომი", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(0.6f))
                         }
                     }
+                }
+            }
+        }
+        if (history.isNotEmpty()) item {
+            SectionTitle("ბოლოს მოსმენილი")
+            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(history.size) { i -> TrackCard(history[i], null, Modifier.width(130.dp)) { ui?.playList(history, i) } }
+            }
+        }
+        if (top.isNotEmpty()) item {
+            SectionTitle("ხშირად მოსმენილი")
+            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(top.size) { i ->
+                    TrackCard(top[i], "${s.plays[top[i].id] ?: 0} მოსმენა", Modifier.width(130.dp)) { ui?.playList(top, i) }
                 }
             }
         }
@@ -130,11 +151,11 @@ private fun LocalSearch(all: List<Track>, ui: PlayerUi?, onAlbum: (Long) -> Unit
 }
 
 @Composable
-fun LibraryScreen(all: List<Track>, ui: PlayerUi?, onAlbum: (Long) -> Unit, onArtist: (String) -> Unit) {
+fun LibraryScreen(all: List<Track>, ui: PlayerUi?, onAlbum: (Long) -> Unit, onArtist: (String) -> Unit, onPlaylist: (String) -> Unit) {
     val s = LocalSettings.current
     val cs = MaterialTheme.colorScheme
     var tab by remember { mutableIntStateOf(0) }
-    val labels = listOf("სიმღერები", "ალბომები", "შემსრულებლები", "ფავორიტები")
+    val labels = listOf("სიმღერები", "ალბომები", "შემსრულებლები", "ფავორიტები", "სიები")
     val albums = remember(all) { all.albums().sortedBy { it.album.lowercase() } }
     val artists = remember(all) { all.groupBy { it.artist }.entries.sortedBy { it.key.lowercase() } }
     val favTracks = remember(all, s.favs) { all.filter { it.id.toString() in s.favs } }
@@ -171,6 +192,7 @@ fun LibraryScreen(all: List<Track>, ui: PlayerUi?, onAlbum: (Long) -> Unit, onAr
                     }
                 }
             }
+            4 -> PlaylistsTab(all, onPlaylist)
             else -> if (favTracks.isEmpty()) {
                 Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
                     Text("ფავორიტები ცარიელია. დააჭირე გულს პლეერში.", color = cs.onBackground.copy(0.6f))
@@ -237,7 +259,8 @@ fun AlbumScreen(albumId: Long, all: List<Track>, ui: PlayerUi?, onBack: () -> Un
 
 @Composable
 fun ArtistScreen(name: String, all: List<Track>, ui: PlayerUi?, onBack: () -> Unit, onAlbum: (Long) -> Unit) {
-    val tracks = remember(all, name) { all.filter { it.artist == name } }
+    val s = LocalSettings.current
+    val tracks = remember(all, name, s.plays) { all.filter { it.artist == name }.sortedByDescending { s.plays[it.id] ?: 0 } }
     val first = tracks.firstOrNull() ?: return
     val albums = remember(tracks) { tracks.albums() }
     val cs = MaterialTheme.colorScheme
@@ -292,11 +315,24 @@ fun ArtistScreen(name: String, all: List<Track>, ui: PlayerUi?, onBack: () -> Un
 }
 
 @Composable
-fun SettingsScreen(s: Settings) {
+fun SettingsScreen(s: Settings, count: Int, onEq: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
         Text("პარამეტრები", fontSize = 30.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(16.dp))
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(cs.surface).clickable(onClick = onEq).padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Rounded.GraphicEq, null, tint = cs.primary)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("ეკვალაიზერი", fontWeight = FontWeight.SemiBold)
+                Text("სიხშირეები, ბასი, სივრცითი ხმა, სიჩქარე", fontSize = 12.sp, color = cs.onSurface.copy(0.6f))
+            }
+            Icon(Icons.Rounded.ChevronRight, null, tint = cs.onSurface.copy(0.6f))
+        }
+        Spacer(Modifier.height(24.dp))
         Text("თემა", fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -324,6 +360,27 @@ fun SettingsScreen(s: Settings) {
                         .clickable { s.accent = i; s.save() }
                 )
             }
+        }
+        Spacer(Modifier.height(24.dp))
+        Text("ბიბლიოთეკა", fontWeight = FontWeight.SemiBold)
+        Text("ნაპოვნია $count სიმღერა", fontSize = 13.sp, color = cs.onBackground.copy(0.6f))
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("ყველა აუდიო ფაილის ჩვენება")
+                Text("მოკლე ფაილები, ჩანაწერები და WhatsApp-ის აუდიოც", fontSize = 12.sp, color = cs.onBackground.copy(0.6f))
+            }
+            Switch(checked = s.showAll, onCheckedChange = { s.showAll = it; s.save() })
+        }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(onClick = { LibraryEvents.version++ }) { Text("ბიბლიოთეკის განახლება") }
+        Spacer(Modifier.height(20.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("ტექსტების ავტომატური ძებნა")
+                Text("სინქრონიზებულ ტექსტს ინტერნეტში (LRCLIB) ეძებს", fontSize = 12.sp, color = cs.onBackground.copy(0.6f))
+            }
+            Switch(checked = s.autoLyrics, onCheckedChange = { s.autoLyrics = it; s.save() })
         }
         Spacer(Modifier.height(24.dp))
         var jm by remember { mutableStateOf(s.jamendoKey) }

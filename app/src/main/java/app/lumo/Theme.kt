@@ -1,6 +1,10 @@
 package app.lumo
 
 import android.app.Activity
+import android.net.Uri
+import androidx.palette.graphics.Palette
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.material3.*
@@ -49,4 +53,17 @@ fun LumoTheme(s: Settings, art: ArtColors?, content: @Composable () -> Unit) {
         }
     }
     MaterialTheme(colorScheme = scheme, content = content)
+}
+
+@Composable
+fun rememberArtTint(uri: Uri?): Color? {
+    val bmp = rememberArt(uri, 96)
+    return produceState<Color?>(null, bmp) {
+        val b = bmp
+        value = if (b == null) null else withContext(Dispatchers.Default) {
+            val pal = Palette.from(b).generate()
+            val fb = pal.getDominantColor(0xFFB69CFF.toInt())
+            Color(pal.getVibrantColor(fb))
+        }
+    }.value
 }

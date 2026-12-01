@@ -16,6 +16,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -46,12 +48,14 @@ import androidx.compose.ui.unit.sp
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import androidx.core.content.ContextCompat
 
 @Stable
-class PlayerUi(val c: MediaController) {
+class PlayerUi(val c: MediaController, val settings: Settings) {
     var current by mutableStateOf(c.currentMediaItem)
     var playing by mutableStateOf(c.isPlaying)
     var shuffle by mutableStateOf(c.shuffleModeEnabled)
@@ -59,6 +63,9 @@ class PlayerUi(val c: MediaController) {
     var pos by mutableLongStateOf(0L)
     var dur by mutableLongStateOf(0L)
     var qv by mutableIntStateOf(0)
+    var sleepAt by mutableLongStateOf(0L)
+    private var lastId: String? = c.currentMediaItem?.mediaId
+    private var counted = false
 
     private val l = object : Player.Listener {
         override fun onEvents(p: Player, e: Player.Events) {
@@ -66,10 +73,21 @@ class PlayerUi(val c: MediaController) {
             shuffle = p.shuffleModeEnabled; repeat = p.repeatMode
             dur = p.duration.coerceAtLeast(0)
             qv++
+            val id = p.currentMediaItem?.mediaId
+            if (id != lastId) { lastId = id; counted = false }
         }
     }
     init { c.addListener(l) }
-    fun refresh() { pos = c.currentPosition; dur = c.duration.coerceAtLeast(0) }
+
+    fun refresh() {
+        pos = c.currentPosition
+        dur = c.duration.coerceAtLeast(0)
+        if (sleepAt > 0 && System.currentTimeMillis() >= sleepAt) { c.pause(); sleepAt = 0L }
+        if (!counted && c.isPlaying && c.duration > 0 && c.currentPosition > minOf(30000L, c.duration / 2)) {
+            counted = true
+            lastId?.toLongOrNull()?.let { settings.countPlay(it) }
+        }
+    }
     fun release() = c.removeListener(l)
 
     fun playList(tracks: List<Track>, index: Int, shuffleOn: Boolean = false) {
@@ -101,7 +119,17 @@ fun MiniPlayer(ui: PlayerUi, onOpen: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val s = LocalSettings.current
     val fav = item.mediaId in s.favs
-    Surface(Modifier.fillMaxWidth().clickable(onClick = onOpen), shape = RoundedCornerShape(20.dp), color = cs.surface, shadowElevation = 6.dp) {
+    Surface(
+        Modifier.fillMaxWidth().clickable(onClick = onOpen).pointerInput(Unit) {
+            var dx = 0f
+            detectHorizontalDragGestures(
+                onDragStart = { dx = 0f },
+                onDragEnd = { if (dx < -120f) ui.c.seekToNext() else if (dx > 120f) ui.c.seekToPreviousMediaItem() },
+                onHorizontalDrag = { _, d -> dx += d }
+            )
+        },
+        shape = RoundedCornerShape(20.dp), color = cs.surface, shadowElevation = 6.dp
+    ) {
         Column {
             Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Art(item.artUri(), 128, Modifier.size(46.dp), 10)
@@ -136,6 +164,20 @@ fun NowPlaying(ui: PlayerUi, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     var drag by remember { mutableStateOf<Float?>(null) }
 
+    var showSleep by remember { mutableStateOf(false) }
+    if (showSleep) AlertDialog(
+        onDismissRequest = { showSleep = false },
+        title = { Text("ძილის ტაიმერი") },
+        text = {
+            Column {
+                listOf(10, 20, 30, 45, 60).forEach { m ->
+                    TextButton(onClick = { ui.sleepAt = System.currentTimeMillis() + m * 60_000L; showSleep = false }) { Text("$m წუთი") }
+                }
+                if (ui.sleepAt > 0) TextButton(onClick = { ui.sleepAt = 0L; showSleep = false }) { Text("გამორთვა") }
+            }
+        },
+        confirmButton = { TextButton(onClick = { showSleep = false }) { Text("დახურვა") } }
+    )
     val spectrum = remember { Spectrum() }
     var hasRec by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
@@ -167,13 +209,16 @@ fun NowPlaying(ui: PlayerUi, onClose: () -> Unit) {
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceEvenly) {
                     listOf("გარეკანი", "ვიზუალი", "ტექსტი", "რიგი").forEachIndexed { i, t ->
                         Text(
-                            t, fontWeight = FontWeight.Medium, fontSize = 13.sp,
+                            t, fontWeight = FontWeight.Medium, fontSize = 12.sp,
                             color = if (pager.currentPage == i) cs.primary else cs.onBackground.copy(0.6f),
                             modifier = Modifier.clip(RoundedCornerShape(20.dp))
                                 .clickable { scope.launch { pager.animateScrollToPage(i) } }
-                                .padding(horizontal = 8.dp, vertical = 8.dp)
+                                .padding(horizontal = 6.dp, vertical = 8.dp)
                         )
                     }
+                }
+                IconButton({ showSleep = true }) {
+                    Icon(Icons.Rounded.Timer, null, tint = if (ui.sleepAt > 0) cs.primary else cs.onBackground.copy(0.7f))
                 }
             }
             HorizontalPager(pager, Modifier.weight(1f)) { page ->
@@ -247,8 +292,10 @@ private fun CoverPage(uri: Uri?, item: MediaItem?, sp: Spectrum) {
 private fun LyricsPage(ui: PlayerUi) {
     val ctx = LocalContext.current
     val cs = MaterialTheme.colorScheme
+    val s = LocalSettings.current
     val id = ui.current?.mediaId?.toLongOrNull()
     var version by remember { mutableIntStateOf(0) }
+    var searching by remember { mutableStateOf(false) }
     val lines = remember(id, version) { if (id == null) emptyList() else Lyrics.load(ctx, id) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
         if (u != null && id != null) {
@@ -259,13 +306,35 @@ private fun LyricsPage(ui: PlayerUi) {
             version++
         }
     }
+    LaunchedEffect(id, version, s.autoLyrics) {
+        if (id == null || !s.autoLyrics || lines.isNotEmpty() || Lyrics.hasNone(ctx, id)) return@LaunchedEffect
+        val md = ui.current?.mediaMetadata ?: return@LaunchedEffect
+        val title = md.title?.toString() ?: return@LaunchedEffect
+        val artist = md.artist?.toString() ?: return@LaunchedEffect
+        if (artist == "უცნობი შემსრულებელი") return@LaunchedEffect
+        val album = md.albumTitle?.toString() ?: ""
+        val secs = (ui.c.duration.coerceAtLeast(0L) / 1000).toInt()
+        searching = true
+        var failed = false
+        val res = withContext(Dispatchers.IO) {
+            try { Lyrics.fetch(title, artist, album, secs) } catch (e: Exception) { failed = true; null }
+        }
+        searching = false
+        if (res != null) { Lyrics.save(ctx, id, res); version++ } else if (!failed) Lyrics.markNone(ctx, id)
+    }
     if (lines.isEmpty()) {
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-            Text("ამ სიმღერას ტექსტი არ აქვს", color = cs.onBackground.copy(0.7f))
-            Spacer(Modifier.height(6.dp))
-            Text("მხარდაჭერილია .lrc, სიტყვა-სიტყვით სინქრონიზაციაც", fontSize = 12.sp, color = cs.onBackground.copy(0.5f))
-            Spacer(Modifier.height(12.dp))
-            Button(onClick = { picker.launch(arrayOf("*/*")) }) { Text("LRC ფაილის დამატება") }
+            if (searching) {
+                CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.height(12.dp))
+                Text("ტექსტს ეძებს...", color = cs.onBackground.copy(0.7f))
+            } else {
+                Text("ამ სიმღერას ტექსტი არ აქვს", color = cs.onBackground.copy(0.7f))
+                Spacer(Modifier.height(6.dp))
+                Text("მხარდაჭერილია .lrc, სიტყვა-სიტყვით სინქრონიზაციაც", fontSize = 12.sp, color = cs.onBackground.copy(0.5f))
+                Spacer(Modifier.height(12.dp))
+                Button(onClick = { picker.launch(arrayOf("*/*")) }) { Text("LRC ფაილის დამატება") }
+            }
         }
     } else {
         val cur = lines.indexOfLast { it.timeMs <= ui.pos }.coerceAtLeast(0)

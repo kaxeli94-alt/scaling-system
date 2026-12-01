@@ -3,6 +3,7 @@ package app.lumo
 import android.Manifest
 import android.content.ComponentName
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -11,24 +12,27 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.palette.graphics.Palette
@@ -39,6 +43,10 @@ import kotlinx.coroutines.withContext
 sealed interface Route
 data class AlbumR(val id: Long) : Route
 data class ArtistR(val name: String) : Route
+data class PlR(val name: String) : Route
+object EqR : Route
+
+val LocalPlayer = staticCompositionLocalOf<PlayerUi?> { null }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
@@ -46,6 +54,15 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent { App() }
     }
+}
+
+private fun shiftHue(c: Color, deg: Float): Color {
+    val hsl = FloatArray(3)
+    ColorUtils.colorToHSL(c.toArgb(), hsl)
+    hsl[0] = (hsl[0] + deg) % 360f
+    hsl[1] = hsl[1].coerceIn(0.45f, 0.9f)
+    hsl[2] = hsl[2].coerceIn(0.4f, 0.7f)
+    return Color(ColorUtils.HSLToColor(hsl))
 }
 
 @Composable
@@ -60,13 +77,13 @@ fun App() {
             if (Build.VERSION.SDK_INT >= 33) arrayOf(perm, Manifest.permission.POST_NOTIFICATIONS) else arrayOf(perm)
         )
     }
-    val tracks by produceState(emptyList<Track>(), granted, LibraryEvents.version) {
-        if (granted) value = withContext(Dispatchers.IO) { MusicRepository.load(ctx) }
+    val tracks by produceState(emptyList<Track>(), granted, LibraryEvents.version, settings.showAll) {
+        if (granted) value = withContext(Dispatchers.IO) { MusicRepository.load(ctx, settings.showAll) }
     }
     val ui by produceState<PlayerUi?>(null) {
         val f = MediaController.Builder(ctx, SessionToken(ctx, ComponentName(ctx, PlaybackService::class.java))).buildAsync()
         var holder: PlayerUi? = null
-        f.addListener({ holder = PlayerUi(f.get()); value = holder }, ContextCompat.getMainExecutor(ctx))
+        f.addListener({ holder = PlayerUi(f.get(), settings); value = holder }, ContextCompat.getMainExecutor(ctx))
         awaitDispose { holder?.release(); MediaController.releaseFuture(f) }
     }
     LaunchedEffect(ui) { while (true) { ui?.refresh(); delay(250) } }
@@ -85,7 +102,7 @@ fun App() {
     LaunchedEffect(art) { if (art != null) lastArt = art }
 
     LumoTheme(settings, lastArt) {
-        CompositionLocalProvider(LocalSettings provides settings) {
+        CompositionLocalProvider(LocalSettings provides settings, LocalPlayer provides p) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 Root(settings, granted, { launcher.launch(arrayOf(perm)) }, tracks, p)
             }
@@ -105,6 +122,23 @@ fun Root(settings: Settings, granted: Boolean, onRequest: () -> Unit, tracks: Li
     fun openAlbum(id: Long) { stack.add(AlbumR(id)) }
     fun openArtist(n: String) { stack.add(ArtistR(n)) }
     fun back() { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
+
+    val top = stack.lastOrNull()
+    val tintUri: Uri? = when (top) {
+        is AlbumR -> tracks.firstOrNull { it.albumId == top.id }?.uri
+        is ArtistR -> tracks.firstOrNull { it.artist == top.name }?.uri
+        else -> null
+    }
+    val artTint = rememberArtTint(tintUri)
+    val pageTint = when {
+        artTint != null -> artTint
+        top is PlR || top is EqR -> shiftHue(cs.primary, 200f)
+        tab == 0 -> cs.primary
+        tab == 1 -> shiftHue(cs.primary, 70f)
+        tab == 2 -> shiftHue(cs.primary, 150f)
+        else -> shiftHue(cs.primary, 250f)
+    }
+    val glow by animateColorAsState(pageTint, tween(600), label = "glow")
 
     Box(Modifier.fillMaxSize()) {
         Scaffold(
@@ -133,7 +167,11 @@ fun Root(settings: Settings, granted: Boolean, onRequest: () -> Unit, tracks: Li
                 }
             }
         ) { pad ->
-            Box(Modifier.background(Brush.verticalGradient(listOf(cs.primary.copy(0.22f), Color.Transparent), endY = 1200f)).padding(pad).statusBarsPadding()) {
+            Box(
+                Modifier
+                    .background(Brush.verticalGradient(listOf(glow.copy(0.34f), glow.copy(0.10f), Color.Transparent), endY = 1500f))
+                    .padding(pad).statusBarsPadding()
+            ) {
                 if (!granted) {
                     Column(Modifier.fillMaxSize().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
                         Icon(Icons.Rounded.LibraryMusic, null, Modifier.size(64.dp), tint = cs.primary)
@@ -143,14 +181,15 @@ fun Root(settings: Settings, granted: Boolean, onRequest: () -> Unit, tracks: Li
                         Button(onClick = onRequest) { Text("ნებართვის მიცემა") }
                     }
                 } else {
-                    val top = stack.lastOrNull()
                     when {
                         top is AlbumR -> AlbumScreen(top.id, tracks, ui, { back() }) { openArtist(it) }
                         top is ArtistR -> ArtistScreen(top.name, tracks, ui, { back() }) { openAlbum(it) }
+                        top is PlR -> PlaylistScreen(top.name, tracks, ui) { back() }
+                        top is EqR -> EqualizerScreen(ui) { back() }
                         tab == 0 -> HomeScreen(tracks, ui, { openAlbum(it) }) { openArtist(it) }
                         tab == 1 -> SearchScreen(tracks, ui, { openAlbum(it) }) { openArtist(it) }
-                        tab == 2 -> LibraryScreen(tracks, ui, { openAlbum(it) }) { openArtist(it) }
-                        else -> SettingsScreen(settings)
+                        tab == 2 -> LibraryScreen(tracks, ui, { openAlbum(it) }, { openArtist(it) }) { stack.add(PlR(it)) }
+                        else -> SettingsScreen(settings, tracks.size) { stack.add(EqR) }
                     }
                 }
             }
