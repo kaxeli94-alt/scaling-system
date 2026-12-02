@@ -1,5 +1,10 @@
 package app.lumo
 
+import android.content.Intent
+import android.provider.OpenableColumns
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -13,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -25,9 +31,9 @@ fun NameDialog(title: String, onDismiss: () -> Unit, onOk: (String) -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
-        text = { OutlinedTextField(text, { text = it }, singleLine = true, placeholder = { Text("სახელი") }) },
-        confirmButton = { TextButton(onClick = { if (text.isNotBlank()) onOk(text.trim()) }) { Text("შექმნა") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("გაუქმება") } }
+        text = { OutlinedTextField(text, { text = it }, singleLine = true, placeholder = { Text("Name") }) },
+        confirmButton = { TextButton(onClick = { if (text.isNotBlank()) onOk(text.trim()) }) { Text("Create") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
 
@@ -36,7 +42,7 @@ fun AddToPlaylistDialog(trackId: Long, onDismiss: () -> Unit) {
     val s = LocalSettings.current
     var creating by remember { mutableStateOf(false) }
     if (creating) {
-        NameDialog("ახალი სია", { creating = false }) {
+        NameDialog("New playlist", { creating = false }) {
             s.createPlaylist(it)
             s.addToPlaylist(it, trackId)
             onDismiss()
@@ -44,16 +50,16 @@ fun AddToPlaylistDialog(trackId: Long, onDismiss: () -> Unit) {
     } else {
         AlertDialog(
             onDismissRequest = onDismiss,
-            title = { Text("სიაში დამატება") },
+            title = { Text("Add to playlist") },
             text = {
                 Column {
-                    TextButton(onClick = { creating = true }) { Text("+ ახალი სია") }
+                    TextButton(onClick = { creating = true }) { Text("+ New playlist") }
                     s.playlists.keys.forEach { name ->
                         TextButton(onClick = { s.addToPlaylist(name, trackId); onDismiss() }) { Text(name) }
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = onDismiss) { Text("დახურვა") } }
+            confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
         )
     }
 }
@@ -61,8 +67,34 @@ fun AddToPlaylistDialog(trackId: Long, onDismiss: () -> Unit) {
 @Composable
 fun PlaylistsTab(all: List<Track>, onOpen: (String) -> Unit) {
     val s = LocalSettings.current
+    val ctx = LocalContext.current
     val cs = MaterialTheme.colorScheme
     var creating by remember { mutableStateOf(false) }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
+        if (u != null) {
+            val text = runCatching { ctx.contentResolver.openInputStream(u)?.bufferedReader()?.use { it.readText() } }.getOrNull()
+            val docName = runCatching {
+                ctx.contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) c.getString(0) else null
+                }
+            }.getOrNull()
+            if (text != null) {
+                val wanted = text.lines().map { it.trim() }
+                    .filter { it.isNotEmpty() && !it.startsWith("#") }
+                    .map { it.substringAfterLast('/').substringAfterLast('\\').lowercase() }
+                val byName = all.groupBy { it.fileName.lowercase() }
+                val ids = wanted.mapNotNull { byName[it]?.firstOrNull()?.id }.distinct()
+                val base = (docName ?: "Imported").substringBeforeLast('.').ifBlank { "Imported" }
+                var name = base
+                var n = 2
+                while (name in s.playlists) { name = "$base ($n)"; n++ }
+                s.setPlaylist(name, ids)
+                Toast.makeText(ctx, "Imported ${ids.size} of ${wanted.size} songs", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             Row(
@@ -74,7 +106,21 @@ fun PlaylistsTab(all: List<Track>, onOpen: (String) -> Unit) {
                     contentAlignment = Alignment.Center
                 ) { Icon(Icons.Rounded.Add, null, tint = cs.primary) }
                 Spacer(Modifier.width(14.dp))
-                Text("ახალი სია", fontWeight = FontWeight.Medium, color = cs.primary)
+                Text("New playlist", fontWeight = FontWeight.Medium, color = cs.primary)
+            }
+            Row(
+                Modifier.fillMaxWidth().clickable { picker.launch(arrayOf("*/*")) }.padding(16.dp, 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)).background(cs.primary.copy(0.18f)),
+                    contentAlignment = Alignment.Center
+                ) { Icon(Icons.Rounded.FileOpen, null, tint = cs.primary) }
+                Spacer(Modifier.width(14.dp))
+                Column {
+                    Text("Import M3U file", fontWeight = FontWeight.Medium, color = cs.primary)
+                    Text("Matches songs by file name", fontSize = 12.sp, color = cs.onBackground.copy(0.6f))
+                }
             }
         }
         items(s.playlists.keys.toList()) { name ->
@@ -88,17 +134,18 @@ fun PlaylistsTab(all: List<Track>, onOpen: (String) -> Unit) {
                 Spacer(Modifier.width(14.dp))
                 Column {
                     Text(name, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${ids.size} სიმღერა", fontSize = 13.sp, color = cs.onBackground.copy(0.6f))
+                    Text("${ids.size} songs", fontSize = 13.sp, color = cs.onBackground.copy(0.6f))
                 }
             }
         }
     }
-    if (creating) NameDialog("ახალი სია", { creating = false }) { s.createPlaylist(it); creating = false }
+    if (creating) NameDialog("New playlist", { creating = false }) { s.createPlaylist(it); creating = false }
 }
 
 @Composable
 fun PlaylistScreen(name: String, all: List<Track>, ui: PlayerUi?, onBack: () -> Unit) {
     val s = LocalSettings.current
+    val ctx = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val ids = s.playlists[name] ?: emptyList()
     val tracks = remember(all, ids) {
@@ -111,17 +158,29 @@ fun PlaylistScreen(name: String, all: List<Track>, ui: PlayerUi?, onBack: () -> 
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onBack, Modifier.padding(4.dp)) { Icon(Icons.Rounded.ArrowBack, null) }
                 Spacer(Modifier.weight(1f))
+                IconButton({
+                    val m3u = buildString {
+                        append("#EXTM3U\n")
+                        tracks.forEach { append("#EXTINF:${it.durationMs / 1000},${it.artist} - ${it.title}\n${it.fileName}\n") }
+                    }
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "$name.m3u")
+                        putExtra(Intent.EXTRA_TEXT, m3u)
+                    }
+                    ctx.startActivity(Intent.createChooser(send, "Export playlist (M3U)"))
+                }) { Icon(Icons.Rounded.Share, null, tint = cs.onBackground.copy(0.7f)) }
                 IconButton({ confirm = true }) { Icon(Icons.Rounded.Delete, null, tint = cs.onBackground.copy(0.7f)) }
             }
             Text(name, fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text("${tracks.size} სიმღერა", fontSize = 13.sp, color = cs.onBackground.copy(0.6f), modifier = Modifier.padding(16.dp, 2.dp, 16.dp, 14.dp))
+            Text("${tracks.size} songs", fontSize = 13.sp, color = cs.onBackground.copy(0.6f), modifier = Modifier.padding(16.dp, 2.dp, 16.dp, 14.dp))
             PlayShuffle(
                 onPlay = { ui?.playList(tracks, 0) },
                 onShuffle = { if (tracks.isNotEmpty()) ui?.playList(tracks, Random.nextInt(tracks.size), true) }
             )
             if (tracks.isEmpty()) {
                 Text(
-                    "სია ცარიელია. სიმღერაზე დააჭირე სამ წერტილს და აირჩიე \"სიაში დამატება\".",
+                    "This playlist is empty. Tap the three dots on any song and choose \"Add to playlist\".",
                     color = cs.onBackground.copy(0.6f), modifier = Modifier.padding(16.dp)
                 )
             }
@@ -134,9 +193,9 @@ fun PlaylistScreen(name: String, all: List<Track>, ui: PlayerUi?, onBack: () -> 
     }
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false },
-        title = { Text("სიის წაშლა") },
-        text = { Text("წაიშლება სია \"$name\". სიმღერები ტელეფონიდან არ წაიშლება.") },
-        confirmButton = { TextButton(onClick = { confirm = false; s.deletePlaylist(name); onBack() }) { Text("წაშლა") } },
-        dismissButton = { TextButton(onClick = { confirm = false }) { Text("გაუქმება") } }
+        title = { Text("Delete playlist") },
+        text = { Text("The playlist \"$name\" will be deleted. Songs stay on your phone.") },
+        confirmButton = { TextButton(onClick = { confirm = false; s.deletePlaylist(name); onBack() }) { Text("Delete") } },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } }
     )
 }

@@ -88,9 +88,11 @@ fun TrackRow(t: Track, active: Boolean, index: Int? = null, onRemove: (() -> Uni
     val cs = MaterialTheme.colorScheme
     val s = LocalSettings.current
     val player = LocalPlayer.current
+    val deleter = LocalDeleter.current
     val isFav = t.id.toString() in s.favs
     var menu by remember { mutableStateOf(false) }
     var addPl by remember { mutableStateOf(false) }
+    var edit by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth()
             .background(if (active) cs.primary.copy(0.10f) else Color.Transparent)
@@ -114,26 +116,68 @@ fun TrackRow(t: Track, active: Boolean, index: Int? = null, onRemove: (() -> Uni
                 Icon(Icons.Rounded.MoreVert, null, tint = cs.onBackground.copy(0.6f))
             }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(text = { Text("დაკვრა შემდეგ") }, onClick = {
+                DropdownMenuItem(text = { Text("Play next") }, onClick = {
                     menu = false
                     player?.let { it.c.addMediaItem(minOf(it.c.currentMediaItemIndex + 1, it.c.mediaItemCount), t.toItem()) }
                 })
-                DropdownMenuItem(text = { Text("რიგში დამატება") }, onClick = {
+                DropdownMenuItem(text = { Text("Add to queue") }, onClick = {
                     menu = false
                     player?.c?.addMediaItem(t.toItem())
                 })
-                DropdownMenuItem(text = { Text(if (isFav) "ფავორიტებიდან ამოღება" else "ფავორიტებში") }, onClick = {
+                DropdownMenuItem(text = { Text(if (isFav) "Remove from favorites" else "Add to favorites") }, onClick = {
                     menu = false
                     s.toggleFav(t.id)
                 })
-                DropdownMenuItem(text = { Text("სიაში დამატება") }, onClick = { menu = false; addPl = true })
+                DropdownMenuItem(text = { Text("Add to playlist") }, onClick = { menu = false; addPl = true })
                 if (onRemove != null) {
-                    DropdownMenuItem(text = { Text("სიიდან ამოღება") }, onClick = { menu = false; onRemove() })
+                    DropdownMenuItem(text = { Text("Remove from this playlist") }, onClick = { menu = false; onRemove() })
                 }
+                DropdownMenuItem(text = { Text("Edit details") }, onClick = { menu = false; edit = true })
+                DropdownMenuItem(
+                    text = { Text("Delete from device", color = MaterialTheme.colorScheme.error) },
+                    onClick = { menu = false; deleter(t) }
+                )
             }
         }
     }
     if (addPl) AddToPlaylistDialog(t.id) { addPl = false }
+    if (edit) EditTrackDialog(t) { edit = false }
+}
+
+@Composable
+fun EditTrackDialog(t: Track, onDismiss: () -> Unit) {
+    val s = LocalSettings.current
+    var title by remember { mutableStateOf(t.title) }
+    var artist by remember { mutableStateOf(t.artist) }
+    var album by remember { mutableStateOf(t.album) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit details") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(title, { title = it }, singleLine = true, label = { Text("Title") })
+                OutlinedTextField(artist, { artist = it }, singleLine = true, label = { Text("Artist") })
+                OutlinedTextField(album, { album = it }, singleLine = true, label = { Text("Album") })
+                Text(
+                    "Saved inside Lumo. The audio file itself is not changed.",
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(0.6f)
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                s.setEdit(t.id, title.trim(), artist.trim(), album.trim())
+                LibraryEvents.version++
+                onDismiss()
+            }) { Text("Save") }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { s.clearEdit(t.id); LibraryEvents.version++; onDismiss() }) { Text("Reset") }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        }
+    )
 }
 
 @Composable
@@ -169,10 +213,10 @@ fun ArtistBubble(name: String, t: Track, modifier: Modifier = Modifier, onClick:
 fun PlayShuffle(onPlay: () -> Unit, onShuffle: () -> Unit, modifier: Modifier = Modifier) {
     Row(modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Button(onClick = onPlay, modifier = Modifier.weight(1f)) {
-            Icon(Icons.Rounded.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text("დაკვრა")
+            Icon(Icons.Rounded.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text("Play")
         }
         FilledTonalButton(onClick = onShuffle, modifier = Modifier.weight(1f)) {
-            Icon(Icons.Rounded.Shuffle, null); Spacer(Modifier.width(6.dp)); Text("შერევა")
+            Icon(Icons.Rounded.Shuffle, null); Spacer(Modifier.width(6.dp)); Text("Shuffle")
         }
     }
 }

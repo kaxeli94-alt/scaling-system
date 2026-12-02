@@ -15,18 +15,28 @@ class Settings(ctx: Context) {
     var accent by mutableIntStateOf(p.getInt("accent", 0))
     var showAll by mutableStateOf(p.getBoolean("showAll", false))
     var autoLyrics by mutableStateOf(p.getBoolean("autoLyrics", true))
+    var fadeSec by mutableIntStateOf(p.getInt("fade", 0))
     var favs by mutableStateOf(p.getStringSet("favs", emptySet())!!.toSet())       // track ids
     var pinned by mutableStateOf(p.getStringSet("pinned", emptySet())!!.toSet())   // album ids
     var jamendoKey by mutableStateOf(p.getString("jm", "") ?: "")
+    var subUrl by mutableStateOf(p.getString("sub_url", "") ?: "")
+    var subUser by mutableStateOf(p.getString("sub_user", "") ?: "")
+    var subPass by mutableStateOf(p.getString("sub_pass", "") ?: "")
     var playlists by mutableStateOf(loadPlaylists())
     var plays by mutableStateOf(loadPlays())
     var recent by mutableStateOf(loadRecent())
+    var edits by mutableStateOf(loadEdits())
 
     fun saveJamendo(k: String) { jamendoKey = k.trim(); p.edit().putString("jm", jamendoKey).apply() }
 
+    fun saveSub(url: String, user: String, pass: String) {
+        subUrl = url.trim(); subUser = user.trim(); subPass = pass
+        p.edit().putString("sub_url", subUrl).putString("sub_user", subUser).putString("sub_pass", subPass).apply()
+    }
+
     fun save() {
         p.edit().putInt("mode", mode).putBoolean("adaptive", adaptive).putInt("accent", accent)
-            .putBoolean("showAll", showAll).putBoolean("autoLyrics", autoLyrics).apply()
+            .putBoolean("showAll", showAll).putBoolean("autoLyrics", autoLyrics).putInt("fade", fadeSec).apply()
     }
 
     fun toggleFav(trackId: Long) {
@@ -68,6 +78,11 @@ class Settings(ctx: Context) {
         savePlaylists()
     }
 
+    fun setPlaylist(name: String, ids: List<Long>) {
+        playlists = playlists + (name to ids)
+        savePlaylists()
+    }
+
     fun deletePlaylist(name: String) { playlists = playlists - name; savePlaylists() }
 
     fun addToPlaylist(name: String, id: Long) {
@@ -106,6 +121,34 @@ class Settings(ctx: Context) {
         plays.forEach { (k, v) -> o.put(k.toString(), v) }
         p.edit().putString("plays", o.toString()).putString("recent", JSONArray(recent).toString()).apply()
     }
+
+    // ---- detail edits (title / artist / album) ----
+    private fun loadEdits(): Map<Long, List<String>> {
+        val m = HashMap<Long, List<String>>()
+        try {
+            val o = JSONObject(p.getString("edits", "{}") ?: "{}")
+            val keys = o.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val a = o.getJSONArray(k)
+                m[k.toLong()] = (0 until a.length()).map { i -> a.getString(i) }
+            }
+        } catch (e: Exception) { }
+        return m
+    }
+
+    private fun saveEdits() {
+        val o = JSONObject()
+        edits.forEach { (k, v) -> o.put(k.toString(), JSONArray(v)) }
+        p.edit().putString("edits", o.toString()).apply()
+    }
+
+    fun setEdit(id: Long, title: String, artist: String, album: String) {
+        edits = edits + (id to listOf(title, artist, album))
+        saveEdits()
+    }
+
+    fun clearEdit(id: Long) { edits = edits - id; saveEdits() }
 }
 
 val LocalSettings = staticCompositionLocalOf<Settings> { error("Settings not provided") }

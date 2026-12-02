@@ -134,7 +134,7 @@ fun JamendoPanel(ui: PlayerUi?) {
             try {
                 results = withContext(Dispatchers.IO) { Jamendo.search(s.jamendoKey, q) }
             } catch (e: Exception) {
-                error = "ძებნა ვერ მოხერხდა: ${e.message ?: "ქსელის შეცდომა"}"
+                error = "Search failed: ${e.message ?: "network error"}"
             }
             loading = false
         }
@@ -142,27 +142,27 @@ fun JamendoPanel(ui: PlayerUi?) {
 
     if (s.jamendoKey.isBlank()) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-            Text("უფასო ლეგალური მუსიკა", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text("Free legal music", fontSize = 20.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
             Text(
-                "Jamendo-ზე ათასობით ჩანაწერია Creative Commons ლიცენზიით. მოსასმენად და ჩამოსატვირთად საჭიროა უფასო Client ID:",
+                "Jamendo hosts thousands of tracks under Creative Commons licenses. To stream and download you need a free Client ID:",
                 color = cs.onBackground.copy(0.7f)
             )
             Spacer(Modifier.height(10.dp))
             Text(
-                "1. გახსენი devportal.jamendo.com და შექმენი ანგარიში\n2. შექმენი აპლიკაცია (Create an application)\n3. დააკოპირე Client ID და ჩასვი აქ",
+                "1. Open devportal.jamendo.com and create an account\n2. Create an application\n3. Copy the Client ID and paste it here",
                 color = cs.onBackground.copy(0.85f), lineHeight = 22.sp
             )
             Spacer(Modifier.height(14.dp))
             OutlinedTextField(keyInput, { keyInput = it }, singleLine = true, label = { Text("Client ID") }, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(10.dp))
-            Button(onClick = { s.saveJamendo(keyInput) }, enabled = keyInput.isNotBlank()) { Text("შენახვა") }
+            Button(onClick = { s.saveJamendo(keyInput) }, enabled = keyInput.isNotBlank()) { Text("Save") }
         }
     } else {
         LaunchedEffect(Unit) { if (results.isEmpty()) search() }
         Column(Modifier.fillMaxSize()) {
             OutlinedTextField(
-                q, { q = it }, singleLine = true, placeholder = { Text("სიმღერა, შემსრულებელი, ჟანრი") },
+                q, { q = it }, singleLine = true, placeholder = { Text("Song, artist, genre") },
                 leadingIcon = { Icon(Icons.Rounded.Search, null) },
                 trailingIcon = { IconButton(onClick = { search() }) { Icon(Icons.Rounded.Search, null) } },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -204,7 +204,7 @@ fun JamendoPanel(ui: PlayerUi?) {
                                             done = done + t.id
                                             delay(800)
                                             LibraryEvents.version++
-                                        } else error = "ჩამოტვირთვა ვერ მოხერხდა"
+                                        } else error = "Download failed"
                                     }
                                 }) { Icon(Icons.Rounded.Download, null) }
                             }
@@ -213,7 +213,7 @@ fun JamendoPanel(ui: PlayerUi?) {
                 }
                 item {
                     Text(
-                        "მუსიკა: Jamendo, Creative Commons ლიცენზიით, პირადი მოსმენისთვის. ჩამოტვირთვა შესაძლებელია იქ, სადაც ავტორმა ნება დართო.",
+                        "Music: Jamendo, Creative Commons licensed, for personal listening. Downloads are available where the artist allows them.",
                         fontSize = 11.sp, color = cs.onBackground.copy(0.5f), modifier = Modifier.padding(16.dp)
                     )
                 }

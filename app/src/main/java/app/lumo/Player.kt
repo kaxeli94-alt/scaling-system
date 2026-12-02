@@ -64,8 +64,6 @@ class PlayerUi(val c: MediaController, val settings: Settings) {
     var dur by mutableLongStateOf(0L)
     var qv by mutableIntStateOf(0)
     var sleepAt by mutableLongStateOf(0L)
-    private var lastId: String? = c.currentMediaItem?.mediaId
-    private var counted = false
 
     private val l = object : Player.Listener {
         override fun onEvents(p: Player, e: Player.Events) {
@@ -73,8 +71,6 @@ class PlayerUi(val c: MediaController, val settings: Settings) {
             shuffle = p.shuffleModeEnabled; repeat = p.repeatMode
             dur = p.duration.coerceAtLeast(0)
             qv++
-            val id = p.currentMediaItem?.mediaId
-            if (id != lastId) { lastId = id; counted = false }
         }
     }
     init { c.addListener(l) }
@@ -82,11 +78,7 @@ class PlayerUi(val c: MediaController, val settings: Settings) {
     fun refresh() {
         pos = c.currentPosition
         dur = c.duration.coerceAtLeast(0)
-        if (sleepAt > 0 && System.currentTimeMillis() >= sleepAt) { c.pause(); sleepAt = 0L }
-        if (!counted && c.isPlaying && c.duration > 0 && c.currentPosition > minOf(30000L, c.duration / 2)) {
-            counted = true
-            lastId?.toLongOrNull()?.let { settings.countPlay(it) }
-        }
+        sleepAt = PlaybackService.sleepAt
     }
     fun release() = c.removeListener(l)
 
@@ -167,16 +159,16 @@ fun NowPlaying(ui: PlayerUi, onClose: () -> Unit) {
     var showSleep by remember { mutableStateOf(false) }
     if (showSleep) AlertDialog(
         onDismissRequest = { showSleep = false },
-        title = { Text("ძილის ტაიმერი") },
+        title = { Text("Sleep timer") },
         text = {
             Column {
                 listOf(10, 20, 30, 45, 60).forEach { m ->
-                    TextButton(onClick = { ui.sleepAt = System.currentTimeMillis() + m * 60_000L; showSleep = false }) { Text("$m წუთი") }
+                    TextButton(onClick = { PlaybackService.setSleep(m * 60_000L); showSleep = false }) { Text("$m min") }
                 }
-                if (ui.sleepAt > 0) TextButton(onClick = { ui.sleepAt = 0L; showSleep = false }) { Text("გამორთვა") }
+                if (ui.sleepAt > 0) TextButton(onClick = { PlaybackService.setSleep(0L); showSleep = false }) { Text("Turn off") }
             }
         },
-        confirmButton = { TextButton(onClick = { showSleep = false }) { Text("დახურვა") } }
+        confirmButton = { TextButton(onClick = { showSleep = false }) { Text("Close") } }
     )
     val spectrum = remember { Spectrum() }
     var hasRec by remember {
@@ -207,7 +199,7 @@ fun NowPlaying(ui: PlayerUi, onClose: () -> Unit) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClose) { Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(32.dp)) }
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    listOf("გარეკანი", "ვიზუალი", "ტექსტი", "რიგი").forEachIndexed { i, t ->
+                    listOf("Cover", "Visual", "Lyrics", "Queue").forEachIndexed { i, t ->
                         Text(
                             t, fontWeight = FontWeight.Medium, fontSize = 12.sp,
                             color = if (pager.currentPage == i) cs.primary else cs.onBackground.copy(0.6f),
@@ -269,7 +261,13 @@ fun NowPlaying(ui: PlayerUi, onClose: () -> Unit) {
 private fun CoverPage(uri: Uri?, item: MediaItem?, sp: Spectrum) {
     val cs = MaterialTheme.colorScheme
     val s = LocalSettings.current
+    val tracks = LocalTracks.current
+    val deleter = LocalDeleter.current
     val fav = item?.mediaId in s.favs
+    val track = remember(item?.mediaId, tracks) { tracks.firstOrNull { it.id.toString() == item?.mediaId } }
+    var menu by remember { mutableStateOf(false) }
+    var addPl by remember { mutableStateOf(false) }
+    var edit by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Art(uri, 600, Modifier.fillMaxWidth(0.8f).aspectRatio(1f), 28)
         Spacer(Modifier.height(14.dp))
@@ -284,8 +282,23 @@ private fun CoverPage(uri: Uri?, item: MediaItem?, sp: Spectrum) {
             IconButton({ item?.mediaId?.toLongOrNull()?.let { s.toggleFav(it) } }) {
                 Icon(if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, null, Modifier.size(28.dp), tint = if (fav) cs.primary else cs.onBackground.copy(0.7f))
             }
+            if (track != null) {
+                Box {
+                    IconButton({ menu = true }) { Icon(Icons.Rounded.MoreVert, null, tint = cs.onBackground.copy(0.7f)) }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("Add to playlist") }, onClick = { menu = false; addPl = true })
+                        DropdownMenuItem(text = { Text("Edit details") }, onClick = { menu = false; edit = true })
+                        DropdownMenuItem(
+                            text = { Text("Delete from device", color = cs.error) },
+                            onClick = { menu = false; deleter(track) }
+                        )
+                    }
+                }
+            }
         }
     }
+    if (addPl && track != null) AddToPlaylistDialog(track.id) { addPl = false }
+    if (edit && track != null) EditTrackDialog(track) { edit = false }
 }
 
 @Composable
@@ -311,7 +324,7 @@ private fun LyricsPage(ui: PlayerUi) {
         val md = ui.current?.mediaMetadata ?: return@LaunchedEffect
         val title = md.title?.toString() ?: return@LaunchedEffect
         val artist = md.artist?.toString() ?: return@LaunchedEffect
-        if (artist == "უცნობი შემსრულებელი") return@LaunchedEffect
+        if (artist == "Unknown artist") return@LaunchedEffect
         val album = md.albumTitle?.toString() ?: ""
         val secs = (ui.c.duration.coerceAtLeast(0L) / 1000).toInt()
         searching = true
@@ -327,13 +340,13 @@ private fun LyricsPage(ui: PlayerUi) {
             if (searching) {
                 CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.height(12.dp))
-                Text("ტექსტს ეძებს...", color = cs.onBackground.copy(0.7f))
+                Text("Searching for lyrics...", color = cs.onBackground.copy(0.7f))
             } else {
-                Text("ამ სიმღერას ტექსტი არ აქვს", color = cs.onBackground.copy(0.7f))
+                Text("No lyrics for this song", color = cs.onBackground.copy(0.7f))
                 Spacer(Modifier.height(6.dp))
-                Text("მხარდაჭერილია .lrc, სიტყვა-სიტყვით სინქრონიზაციაც", fontSize = 12.sp, color = cs.onBackground.copy(0.5f))
+                Text("Supports .lrc, including word-by-word sync", fontSize = 12.sp, color = cs.onBackground.copy(0.5f))
                 Spacer(Modifier.height(12.dp))
-                Button(onClick = { picker.launch(arrayOf("*/*")) }) { Text("LRC ფაილის დამატება") }
+                Button(onClick = { picker.launch(arrayOf("*/*")) }) { Text("Add LRC file") }
             }
         }
     } else {
@@ -341,7 +354,7 @@ private fun LyricsPage(ui: PlayerUi) {
         val state = rememberLazyListState()
         LaunchedEffect(cur) { state.animateScrollToItem(cur, -240) }
         Column(Modifier.fillMaxSize()) {
-            TextButton(onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.align(Alignment.End)) { Text("შეცვლა", fontSize = 12.sp) }
+            TextButton(onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.align(Alignment.End)) { Text("Replace", fontSize = 12.sp) }
             LazyColumn(Modifier.weight(1f), state = state, contentPadding = PaddingValues(vertical = 120.dp)) {
                 itemsIndexed(lines) { i, l ->
                     val dist = abs(i - cur)
@@ -379,7 +392,7 @@ private fun QueuePage(ui: PlayerUi) {
         if (now != null) {
             item {
                 Text(
-                    "ახლა უკრავს · ${now.mediaMetadata.albumTitle ?: ""}", fontSize = 11.sp, letterSpacing = 1.sp,
+                    "Now playing · ${now.mediaMetadata.albumTitle ?: ""}", fontSize = 11.sp, letterSpacing = 1.sp,
                     color = cs.onBackground.copy(0.6f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 8.dp, bottom = 6.dp)
                 )
@@ -388,9 +401,9 @@ private fun QueuePage(ui: PlayerUi) {
         }
         item {
             Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("შემდეგი", fontSize = 11.sp, letterSpacing = 1.sp, color = cs.onBackground.copy(0.6f), modifier = Modifier.weight(1f))
+                Text("Up next", fontSize = 11.sp, letterSpacing = 1.sp, color = cs.onBackground.copy(0.6f), modifier = Modifier.weight(1f))
                 TextButton(onClick = { if (curIdx + 1 < ui.c.mediaItemCount) ui.c.removeMediaItems(curIdx + 1, ui.c.mediaItemCount) }) {
-                    Text("გასუფთავება", fontSize = 12.sp)
+                    Text("Clear", fontSize = 12.sp)
                 }
             }
         }

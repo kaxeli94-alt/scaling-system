@@ -142,24 +142,24 @@ fun EqualizerScreen(ui: PlayerUi?, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
         IconButton(onBack, Modifier.padding(4.dp)) { Icon(Icons.Rounded.ArrowBack, null) }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("ეკვალაიზერი", fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("Equalizer", fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             Switch(checked = on, onCheckedChange = { AudioFx.setOn(it) })
         }
         if (n == 0) {
             Text(
-                "ამ მოწყობილობაზე ეკვალაიზერი მიუწვდომელია",
+                "Equalizer is not available on this device",
                 color = cs.onBackground.copy(0.6f), modifier = Modifier.padding(16.dp)
             )
         } else {
             if (presets.isNotEmpty()) {
-                SectionTitle("პრესეტები")
+                SectionTitle("Presets")
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(presets.size) { i ->
                         FilterChip(selected = false, onClick = { AudioFx.usePreset(i) }, label = { Text(presets[i]) })
                     }
                 }
             }
-            SectionTitle("სიხშირეები")
+            SectionTitle("Frequencies")
             for (i in 0 until n) {
                 val hz = AudioFx.freqHz(i)
                 val label = if (hz >= 1000) "${"%.1f".format(hz / 1000f)} kHz" else "$hz Hz"
@@ -174,22 +174,22 @@ fun EqualizerScreen(ui: PlayerUi?, onBack: () -> Unit) {
                     Text("%+d dB".format(AudioFx.level(i) / 100), Modifier.width(56.dp), fontSize = 12.sp, textAlign = TextAlign.End, color = cs.onBackground.copy(0.7f))
                 }
             }
-            SectionTitle("ბასი და სივრცე")
+            SectionTitle("Bass & space")
             Column(Modifier.padding(horizontal = 16.dp)) {
-                Text("ბასის გაძლიერება", fontSize = 13.sp, color = cs.onBackground.copy(0.7f))
+                Text("Bass boost", fontSize = 13.sp, color = cs.onBackground.copy(0.7f))
                 Slider(value = AudioFx.bassStrength().toFloat(), onValueChange = { AudioFx.setBass(it.toInt()) }, valueRange = 0f..1000f)
-                Text("სივრცითი ხმა", fontSize = 13.sp, color = cs.onBackground.copy(0.7f))
+                Text("Surround", fontSize = 13.sp, color = cs.onBackground.copy(0.7f))
                 Slider(value = AudioFx.virtStrength().toFloat(), onValueChange = { AudioFx.setVirt(it.toInt()) }, valueRange = 0f..1000f)
-                if (!on) Text("ეფექტები მუშაობს, როცა ზემოთ ჩართულია ეკვალაიზერი", fontSize = 12.sp, color = cs.onBackground.copy(0.5f))
+                if (!on) Text("Effects work while the equalizer above is switched on", fontSize = 12.sp, color = cs.onBackground.copy(0.5f))
             }
         }
-        SectionTitle("დაკვრის სიჩქარე")
+        SectionTitle("Playback speed")
         Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(0.75f, 1f, 1.25f, 1.5f).forEach { sp ->
                 FilterChip(
                     selected = speed == sp,
                     onClick = { speed = sp; ui?.c?.setPlaybackSpeed(sp) },
-                    label = { Text(if (sp == 1f) "ნორმალური" else "${sp}x") }
+                    label = { Text(if (sp == 1f) "Normal" else "${sp}x") }
                 )
             }
         }

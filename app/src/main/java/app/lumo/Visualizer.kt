@@ -141,7 +141,7 @@ fun VisualizerPage(sp: Spectrum, uri: Uri?, hasRec: Boolean, onRequestRec: () ->
     var style by remember { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.Center) {
-            listOf("წრე", "ბარები", "ტალღა").forEachIndexed { i, l ->
+            listOf("Ring", "Bars", "Wave").forEachIndexed { i, l ->
                 FilterChip(selected = style == i, onClick = { style = i }, label = { Text(l) }, modifier = Modifier.padding(horizontal = 4.dp))
             }
         }
@@ -154,7 +154,7 @@ fun VisualizerPage(sp: Spectrum, uri: Uri?, hasRec: Boolean, onRequestRec: () ->
         }
         if (!hasRec) {
             TextButton(onClick = onRequestRec, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                Text("ხმის რეალური სპექტრის ჩართვა", fontSize = 12.sp)
+                Text("Enable live audio spectrum", fontSize = 12.sp)
             }
         }
     }
