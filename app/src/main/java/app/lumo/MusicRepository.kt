@@ -1,46 +1,128 @@
 package app.lumo
 
+import android.app.Activity
+import android.app.RecoverableSecurityException
 import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
-import android.provider.MediaStore.Audio.Media as M
+import android.os.Build
+import android.provider.MediaStore
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.IntentSenderRequest
 
-data class Track(
-    val id: Long, val title: String, val artist: String,
-    val album: String, val albumId: Long, val durationMs: Long, val uri: Uri,
-    val dateAdded: Long = 0, val trackNo: Int = 0
+data class TrackItem(
+    val id: Long,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val durationMs: Long,
+    val uri: Uri
 )
 
+sealed class DeleteTrackResult {
+    data object Deleted : DeleteTrackResult()
+    data class RequiresUserConsent(val request: IntentSenderRequest) : DeleteTrackResult()
+    data class Error(val message: String) : DeleteTrackResult()
+}
+
 object MusicRepository {
-    /**
-     * Normal mode: every audio file except ringtones/alarms/notifications, very short clips
-     * and WhatsApp / recordings folders. showAll = true returns every audio file MediaStore knows.
-     */
-    fun load(ctx: Context, showAll: Boolean = false): List<Track> {
-        val out = ArrayList<Track>()
-        val proj = arrayOf(M._ID, M.TITLE, M.ARTIST, M.ALBUM, M.ALBUM_ID, M.DURATION, M.DATE_ADDED, M.TRACK)
-        val sel: String?
-        val args: Array<String>?
-        if (showAll) {
-            sel = null
-            args = null
+
+    fun loadLocalTracks(context: Context): List<TrackItem> {
+        val tracks = mutableListOf<TrackItem>()
+        val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
         } else {
-            sel = "${M.IS_RINGTONE} = 0 AND ${M.IS_ALARM} = 0 AND ${M.IS_NOTIFICATION} = 0 AND ${M.DURATION} > 20000 AND " +
-                "(${M.RELATIVE_PATH} IS NULL OR (${M.RELATIVE_PATH} NOT LIKE ? AND ${M.RELATIVE_PATH} NOT LIKE ? AND ${M.RELATIVE_PATH} NOT LIKE ?))"
-            args = arrayOf("%WhatsApp%", "%Recordings%", "%CallRecord%")
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         }
-        ctx.contentResolver.query(M.EXTERNAL_CONTENT_URI, proj, sel, args, "${M.TITLE} COLLATE NOCASE ASC")?.use { c ->
-            while (c.moveToNext()) {
-                val id = c.getLong(0)
-                fun clean(s: String?, fb: String) = if (s.isNullOrBlank() || s == "<unknown>") fb else s
-                out += Track(
-                    id, clean(c.getString(1), "უსახელო"), clean(c.getString(2), "უცნობი შემსრულებელი"),
-                    clean(c.getString(3), "უცნობი ალბომი"), c.getLong(4), c.getLong(5),
-                    ContentUris.withAppendedId(M.EXTERNAL_CONTENT_URI, id),
-                    c.getLong(6), c.getInt(7)
+
+        val projection = arrayOf(
+            MediaStore.Audio.Media._ID,
+            MediaStore.Audio.Media.TITLE,
+            MediaStore.Audio.Media.ARTIST,
+            MediaStore.Audio.Media.ALBUM,
+            MediaStore.Audio.Media.DURATION
+        )
+        val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
+        val sortOrder = "${MediaStore.Audio.Media.TITLE} ASC"
+
+        context.contentResolver.query(collection, projection, selection, null, sortOrder)?.use { cursor ->
+            val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+            val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+            val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+            val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
+            val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+
+            while (cursor.moveToNext()) {
+                val id = cursor.getLong(idCol)
+                val title = cursor.getString(titleCol) ?: "Unknown Title"
+                val artist = cursor.getString(artistCol) ?: "Unknown Artist"
+                val album = cursor.getString(albumCol) ?: "Unknown Album"
+                val durationMs = cursor.getLong(durationCol)
+                val contentUri = ContentUris.withAppendedId(collection, id)
+
+                tracks.add(
+                    TrackItem(
+                        id = id,
+                        title = title,
+                        artist = artist,
+                        album = album,
+                        durationMs = durationMs,
+                        uri = contentUri
+                    )
                 )
             }
         }
-        return out
+        return tracks
     }
+
+    fun deleteTrack(context: Context, track: TrackItem): DeleteTrackResult {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val pendingIntent = MediaStore.createDeleteRequest(
+                    context.contentResolver,
+                    listOf(track.uri)
+                )
+                DeleteTrackResult.RequiresUserConsent(
+                    IntentSenderRequest.Builder(pendingIntent.intentSender).build()
+                )
+            } else {
+                val deletedRows = context.contentResolver.delete(track.uri, null, null)
+                if (deletedRows > 0) {
+                    DeleteTrackResult.Deleted
+                } else {
+                    DeleteTrackResult.Error("Could not delete \"${track.title}\" from storage.")
+                }
+            }
+        } catch (securityException: SecurityException) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                securityException is RecoverableSecurityException
+            ) {
+                DeleteTrackResult.RequiresUserConsent(
+                    IntentSenderRequest.Builder(
+                        securityException.userAction.actionIntent.intentSender
+                    ).build()
+                )
+            } else {
+                DeleteTrackResult.Error("Permission denied while deleting \"${track.title}\".")
+            }
+        } catch (e: Exception) {
+            DeleteTrackResult.Error(e.localizedMessage ?: "Failed to delete track.")
+        }
+    }
+
+    fun launchDeleteIfNeeded(
+        context: Context,
+        track: TrackItem,
+        launcher: ActivityResultLauncher<IntentSenderRequest>,
+        onDeletedImmediately: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        when (val result = deleteTrack(context, track)) {
+            is DeleteTrackResult.Deleted -> onDeletedImmediately()
+            is DeleteTrackResult.RequiresUserConsent -> launcher.launch(result.request)
+            is DeleteTrackResult.Error -> onError(result.message)
+        }
+    }
+
+    fun isDeleteResultGranted(resultCode: Int): Boolean = resultCode == Activity.RESULT_OK
 }
